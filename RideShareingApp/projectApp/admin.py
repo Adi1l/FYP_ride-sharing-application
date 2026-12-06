@@ -14,15 +14,15 @@ class DriverProfileInline(admin.StackedInline):
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ('user', 'get_email', 'role', 'phone_number')
-    list_filter = ('role',)
-    search_fields = ('user__username', 'user__email', 'phone_number')
+    list_display = ('user', 'get_email', 'role', 'phone_number', 'gender')
+    list_filter = ('role','gender')
+    search_fields = ('user__username', 'user__email', 'phone_number', 'gender')
     
     # This adds the User model fields to the edit form view
-    readonly_fields = ('get_username', 'get_email', 'get_first_name', 'get_last_name')
+    readonly_fields = ('get_username', 'get_email', 'get_first_name', 'get_last_name', )
     
     # Organize how they appear on the page
-    fields = ('get_username', 'get_email', 'get_first_name', 'get_last_name', 'user', 'profile_picture', 'phone_number', 'bio', 'role')
+    fields = ('get_username', 'get_email', 'get_first_name', 'get_last_name', 'gender', 'user', 'profile_picture', 'phone_number', 'bio', 'role')
     
     inlines = [DriverProfileInline]
 
@@ -61,7 +61,7 @@ class DriverProfileAdmin(admin.ModelAdmin):
 @admin.register(Ride)
 class RideAdmin(admin.ModelAdmin):
     list_display = ('id', 'passenger', 'pickup_address', 'dropoff_address', 'fare', 'status', 'created_at')
-    list_filter = ('status', 'created_at')
+    list_filter = ('status', 'created_at','girls_only')
 
 @admin.register(RideBooking)
 class RideBookingAdmin(admin.ModelAdmin):

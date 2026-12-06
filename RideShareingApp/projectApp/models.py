@@ -5,10 +5,19 @@ from django import forms
 from django.core.validators import MinValueValidator, MaxValueValidator
 # Create your models here.
 
-
+GENDER_CHOICES = [
+    ('female', 'Female'),
+    ('male', 'Male'),
+    ('other', 'Prefer not to say'),
+]
 class CustomSignupForm(UserCreationForm):
     email = forms.EmailField(required=False, help_text="Optional email address.")
     profile_picture = forms.ImageField(required=False, help_text="Optional profile picture.")
+    gender = forms.ChoiceField(
+        choices=GENDER_CHOICES,
+        required=True,
+        widget=forms.Select(attrs={'class': 'form-select'})
+    )
 
     class Meta(UserCreationForm.Meta):
         model = User
@@ -27,11 +36,13 @@ class CustomSignupForm(UserCreationForm):
                 UserProfile.objects.create(User=user, profile_image=profile_pic)
         return   user
     
+
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     profile_picture = models.ImageField(upload_to='profile_pics/', blank=True, null=True)
     phone_number = models.CharField(max_length=15, blank=True, null=True)
     bio = models.TextField(blank=True, null=True)
+    gender = models.CharField(max_length=20, choices=GENDER_CHOICES, blank=True, null=True)
     
     USER_ROLES = (
         ('passenger', 'Passenger'),
@@ -99,6 +110,7 @@ class Ride(models.Model):
     
     passenger = models.ForeignKey(User, on_delete=models.CASCADE, related_name='rides_as_passenger')
     driver = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='rides_as_driver')
+    girls_only = models.BooleanField(default=False)
     
     # Locations
     pickup_address = models.CharField(max_length=255)

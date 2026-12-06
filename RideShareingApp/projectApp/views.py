@@ -1,13 +1,10 @@
 from django.contrib.auth.forms import AuthenticationForm
-from django.contrib.auth.forms import UserCreationForm
 from django.shortcuts import render, redirect
 from django.contrib.auth import login as auth_login
 from .forms import UserUpdateForm, ProfileUpdateForm
 from .models import UserProfile, DriverProfile, Ride, RideBooking
-from .models import UserProfile
 from django.contrib.auth import update_session_auth_hash, logout
 from django.contrib.auth.forms import PasswordChangeForm
-from .models import DriverProfile
 from .forms import DriverRegistrationForm
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
@@ -15,10 +12,7 @@ from django.contrib import messages
 from .models import UserProfile, DriverProfile
 import json
 from django.http import JsonResponse
-from django.shortcuts import render, redirect, get_object_or_404
-from .models import Ride, RideBooking
-from django.shortcuts import render
-from .models import Ride
+
 
 def index(request):
     rides = Ride.objects.all().distinct().order_by('-created_at')
@@ -64,6 +58,7 @@ def login(request):
     
 from .forms import SignUpForm
 from django.contrib.auth.models import User
+
 def signup(request):
     if request.method == 'POST':
         form = SignUpForm(request.POST)
@@ -75,7 +70,8 @@ def signup(request):
             last_name = form.cleaned_data.get('last_name')
             password = form.cleaned_data.get('password')
             phone_number = form.cleaned_data.get('phone_number')
-
+            gender = form.cleaned_data.get('gender')
+            
             # Create User object securely
             user = User.objects.create_user(
                 username=username, 
@@ -88,6 +84,7 @@ def signup(request):
             # Create or update associated UserProfile with phone number
             profile, created = UserProfile.objects.get_or_create(user=user)
             profile.phone_number = phone_number
+            profile.gender = gender
             profile.save()
 
             messages.success(request, 'Account created successfully! Please log in.')
@@ -332,27 +329,29 @@ def calculate_distance_km(lat1, lon1, lat2, lon2):
 def book_ride(request):
     if request.method == 'POST':
         pickup_address = request.POST.get('pickup_address')
-        
+
         # Fallback to default Multan coordinates if fields are empty
         pickup_lat = request.POST.get('pickup_lat')
         pickup_lat = float(pickup_lat) if pickup_lat else 30.1575
-        
+
         pickup_lng = request.POST.get('pickup_lng')
         pickup_lng = float(pickup_lng) if pickup_lng else 71.5249
-        
+
         dropoff_address = request.POST.get('dropoff_address')
-        
+
         dropoff_lat = request.POST.get('dropoff_lat')
         dropoff_lat = float(dropoff_lat) if dropoff_lat else 30.1650
-        
+
         dropoff_lng = request.POST.get('dropoff_lng')
         dropoff_lng = float(dropoff_lng) if dropoff_lng else 71.4934
-        
+
         raw_fare = request.POST.get('fare')
-        
+
         raw_seats = request.POST.get('total_seats') or request.POST.get('seats', 1)
         requested_seats = int(raw_seats) if raw_seats else 1
-        
+
+        girls_only = bool(request.POST.get('girls_only'))
+
         scheduled_time = request.POST.get('scheduled_time')
         status = 'scheduled' if scheduled_time else 'requested'
 
@@ -362,11 +361,11 @@ def book_ride(request):
         else:
             # Calculate distance in kilometers using coordinates
             distance_km = calculate_distance_km(pickup_lat, pickup_lng, dropoff_lat, dropoff_lng)
-            
+
             # Realistic Pakistani pricing: Base Fare (150 PKR) + Per KM Rate (75 PKR/km)
             base_fare = 150.00
             per_km_rate = 75.00
-            
+
             calculated_fare = base_fare + (distance_km * per_km_rate)
             fare = round(calculated_fare, 2)
 
@@ -381,6 +380,7 @@ def book_ride(request):
             dropoff_lng=dropoff_lng,
             fare=fare,
             booked_seats=requested_seats,
+            girls_only=girls_only,
             scheduled_time=scheduled_time if scheduled_time else None,
             status=status
         )
@@ -396,27 +396,37 @@ def book_ride(request):
 
     return render(request, 'book_ride.html')
 
-
-
 @login_required
 def book_ride_seat(request, ride_id):
     ride = get_object_or_404(Ride, id=ride_id)
+
     if request.method == 'POST':
         seats_to_book = int(request.POST.get('seats_to_book', 1))
-        
-        # Ensure enough seats are available
+
+        profile = UserProfile.objects.filter(user=request.user).first()
+        current_user_gender = (getattr(profile, 'gender', '') or '').strip().lower()
+
+        if ride.girls_only and current_user_gender != 'female':
+            messages.error(request, "This ride is restricted to girls only.")
+            return redirect('track_ride', ride_id=ride.id)
+
         available_seats = ride.total_seats - ride.booked_seats
         if seats_to_book <= available_seats:
             ride.booked_seats += seats_to_book
             ride.save()
-            
+
             RideBooking.objects.create(
                 ride=ride,
                 passenger=request.user,
                 seats_booked=seats_to_book
             )
-    return redirect('track_ride', ride_id=ride.id)
+            messages.success(request, "Seat(s) booked successfully!")
+        else:
+            messages.error(request, "Not enough seats available.")
 
+        return redirect('track_ride', ride_id=ride.id)
+
+    return redirect('track_ride', ride_id=ride.id)
 from .models import Notification
 @login_required
 def mark_all_notifications_read(request):
@@ -439,14 +449,15 @@ from .models import Ride, RideBooking, UserProfile, DriverProfile
 @login_required(login_url='login')
 def track_ride(request, ride_id):
     ride = get_object_or_404(Ride, id=ride_id)
-    
+
     # Calculate available seats safely
     available_seats = max(0, ride.total_seats - ride.booked_seats)
-    
-    # User Profile & Driver Verification
+
+    # User Profile, Gender & Driver Verification
     profile = UserProfile.objects.filter(user=request.user).first()
+    current_user_gender = (getattr(profile, 'gender', '') or '').strip().lower()
     is_driver = (profile.role == 'driver') if profile else False
-    
+
     driver_approved = False
     if is_driver:
         try:
@@ -459,7 +470,7 @@ def track_ride(request, ride_id):
     bookings = ride.bookings.select_related('passenger', 'passenger__profile').all()
     user_booking = RideBooking.objects.filter(ride=ride, passenger=request.user).first()
     user_has_booked = user_booking is not None
-    
+
     # --- FARE SPLITTING LOGIC ---
     # Calculate current user's portion of the fare based on booked seats
     user_fare = 0.0
@@ -471,15 +482,19 @@ def track_ride(request, ride_id):
     # --- POST ACTION HANDLERS ---
     if request.method == 'POST':
         action = request.POST.get('action')
-        
+
         # 1. Join / Book Seats (Allowed in 'requested' OR 'accepted' state)
         if action in ['join_ride', 'book_seat']:
             if ride.status in ['requested', 'accepted']:
+                if ride.girls_only and current_user_gender != 'female':
+                    messages.error(request, "This ride is restricted to girls only.")
+                    return redirect('track_ride', ride_id=ride.id)
+
                 try:
                     seats_requested = int(request.POST.get('seats_to_book', 1))
                 except ValueError:
                     seats_requested = 1
-                    
+
                 if not user_has_booked and request.user != ride.passenger:
                     if 1 <= seats_requested <= available_seats:
                         RideBooking.objects.create(
@@ -489,6 +504,7 @@ def track_ride(request, ride_id):
                         )
                         ride.booked_seats += seats_requested
                         ride.save()
+                        messages.success(request, "Seat(s) booked successfully!")
             return redirect('track_ride', ride_id=ride.id)
 
         # 2. Cancel Passenger Booking (Reverts available seats)
@@ -496,11 +512,11 @@ def track_ride(request, ride_id):
             if ride.status in ['requested', 'accepted']:
                 seats_freed = user_booking.seats_booked
                 user_booking.delete()
-                
+
                 ride.booked_seats = max(0, ride.booked_seats - seats_freed)
                 ride.save()
             return redirect('track_ride', ride_id=ride.id)
-            
+
         # 3. Driver Accepts Ride
         elif action == 'accept' and (is_driver and driver_approved):
             new_fare = request.POST.get('modified_fare')
@@ -546,8 +562,10 @@ def track_ride(request, ride_id):
         'user_fare': user_fare,
         'is_driver': is_driver and driver_approved,
         'bookings': bookings,
+        'current_user_gender': current_user_gender,
     }
     return render(request, 'track_ride.html', context)
+
 @login_required
 def send_user_message(request, user_id):
     recipient = get_object_or_404(User, id=user_id)
